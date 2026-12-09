@@ -205,9 +205,15 @@ interface ReportDate {
 
 export type ReportCell = string | number | ReportDate
 
+export interface ReportSheetBanner {
+  title: string
+  periodLabel: string
+}
+
 export interface ReportTable {
   columns: ReportColumn[]
   rows: ReportCell[][]
+  banner?: ReportSheetBanner
 }
 
 export interface ReportFile {
@@ -325,11 +331,38 @@ function timestampedCsvFilename<T>(options: DownloadCsvOptions<T>): string {
   return [name, range, time].filter(Boolean).join('_') + '.csv'
 }
 
+export function formatSelectedTimestampRange(
+  options: Pick<BuildCsvOptions<unknown>, 'filterStartDate' | 'filterEndDate' | 'minTimestamp' | 'maxTimestamp'>
+): string {
+  const start = (options.filterStartDate || '').trim()
+  const end = (options.filterEndDate || '').trim()
+
+  if (start || end) {
+    const startBound = start ? parseWibDateBound(start, 'start') : null
+    const endBound = end ? parseWibDateBound(end, 'end') : null
+    const startLabel = start
+      ? startBound
+        ? `${reportCellText(reportCell(startBound, 'datetime'))} WIB`
+        : `${reportCellText(reportCell(start, 'date'))} 00:00:00 WIB`
+      : 'Awal'
+    const endLabel = end
+      ? endBound
+        ? `${reportCellText(reportCell(endBound, 'datetime'))} WIB`
+        : `${reportCellText(reportCell(end, 'date'))} 23:59:59 WIB`
+      : 'Sekarang'
+    return `${startLabel} s/d ${endLabel}`
+  }
+
+  const minText = options.minTimestamp ? reportCellText(reportCell(options.minTimestamp, 'datetime')) : null
+  const maxText = options.maxTimestamp ? reportCellText(reportCell(options.maxTimestamp, 'datetime')) : null
+  if (minText || maxText) {
+    return `Semua periode (${minText ? `${minText} WIB` : '-'} s/d ${maxText ? `${maxText} WIB` : '-'})`
+  }
+  return 'Semua periode'
+}
+
 function summaryTable<T>(options: BuildCsvOptions<T>): ReportTable {
-  const { filterStartDate, filterEndDate } = options
-  const period = filterStartDate || filterEndDate
-    ? `${filterStartDate ? reportCellText(reportCell(filterStartDate, 'date')) : 'Awal'} s/d ${filterEndDate ? reportCellText(reportCell(filterEndDate, 'date')) : 'Sekarang'}`
-    : 'Semua periode'
+  const period = formatSelectedTimestampRange(options)
   return {
     columns: [{ header: 'Keterangan' }, { header: 'Nilai' }],
     rows: [
@@ -375,8 +408,14 @@ export async function prepareReportFiles<T>(options: DownloadCsvOptions<T>): Pro
   const exportedAt = options.exportedAt ?? new Date()
   // Each admin dataset exports its range-filter date as its first date column.
   const dateIndex = options.columns.findIndex(column => column.kind === 'datetime' || column.kind === 'date')
+  const banner: ReportSheetBanner = {
+    title: options.reportTitle || 'Laporan admin',
+    periodLabel: `Rentang Timestamp Dipilih (WIB): ${formatSelectedTimestampRange(options)}`
+  }
   const table = reportTable(options, dateIndex)
+  table.banner = banner
   const summary = summaryTable({ ...options, exportedAt })
+  summary.banner = banner
   if (dateIndex >= 0) summary.rows.push(['Dasar Timestamp (WIB)', options.columns[dateIndex]!.header])
   const csvFilename = timestampedCsvFilename({ ...options, exportedAt })
   const csv = new Blob([csvContent(table)], { type: 'text/csv;charset=utf-8' })

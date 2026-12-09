@@ -41,7 +41,9 @@ function wrappedLineCount(text: string, width: number, measure: (line: string) =
 }
 
 function addReportSheet(workbook: Workbook, name: string, table: ReportTable) {
-  const sheet = workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] })
+  const hasBanner = Boolean(table.banner)
+  const headerRowNumber = hasBanner ? 4 : 1
+  const sheet = workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: headerRowNumber }] })
   const measure = textMeasurer()
   const widths = table.columns.map(({ header, kind, minWidth = 15 }) => {
     if (kind === 'sequence') return 8
@@ -55,7 +57,37 @@ function addReportSheet(workbook: Workbook, name: string, table: ReportTable) {
       }
     })
   }
-  widths.forEach((width, i) => { sheet.getColumn(i + 1).width = Math.min(width, maxWidth) })
+  const clampedWidths = widths.map(width => Math.min(width, maxWidth))
+  clampedWidths.forEach((width, i) => { sheet.getColumn(i + 1).width = width })
+
+  if (table.banner) {
+    const colCount = Math.max(1, table.columns.length)
+    const totalColumnWidth = clampedWidths.reduce((sum, width) => sum + width, 0)
+    const bannerUsableWidth = Math.max(20, totalColumnWidth - 2)
+
+    const titleRow = sheet.addRow([table.banner.title])
+    if (colCount > 1) sheet.mergeCells(1, 1, 1, colCount)
+    const titleCell = titleRow.getCell(1)
+    titleCell.font = { name: 'Calibri', size: 13, color: { argb: 'FF193451' }, bold: true }
+    titleCell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true }
+    titleRow.height = Math.max(24, wrappedLineCount(table.banner.title, bannerUsableWidth, measure) * 20 + 6)
+
+    const periodRow = sheet.addRow([table.banner.periodLabel])
+    if (colCount > 1) sheet.mergeCells(2, 1, 2, colCount)
+    const periodCell = periodRow.getCell(1)
+    periodCell.font = { name: 'Calibri', size: 11, color: { argb: 'FF193451' }, bold: true }
+    periodCell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true }
+    for (let c = 1; c <= colCount; c++) {
+      const cell = periodRow.getCell(c)
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEBF1F8' } }
+      cell.border = edges
+    }
+    periodRow.height = Math.max(24, wrappedLineCount(table.banner.periodLabel, bannerUsableWidth, measure) * 18 + 6)
+
+    const spacerRow = sheet.addRow([])
+    spacerRow.height = 8
+  }
+
   const header = sheet.addRow(table.columns.map(column => column.header))
   header.eachCell((cell, i) => {
     cell.font = { name: 'Calibri', size: 11, color: { argb: 'FFFFFFFF' }, bold: true }
@@ -66,7 +98,7 @@ function addReportSheet(workbook: Workbook, name: string, table: ReportTable) {
     header.height = Math.max(header.height || 28, lines * 17 + 9)
   })
 
-  for (const values of table.rows) {
+  for (const [dataIndex, values] of table.rows.entries()) {
     const row = sheet.addRow(values.map(value => typeof value === 'object' ? value.value : value === '' ? null : value))
     let lines = 1
     row.eachCell({ includeEmpty: true }, (cell, i) => {
@@ -79,13 +111,13 @@ function addReportSheet(workbook: Workbook, name: string, table: ReportTable) {
       if (isNumber) cell.numFmt = Number.isInteger(value) ? '#,##0' : '#,##0.###############'
       cell.alignment = { horizontal: center ? 'center' : isNumber ? 'right' : 'left', vertical: 'middle', wrapText: true }
       cell.font = { name: 'Calibri', size: 11, color: { argb: 'FF172B40' } }
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: row.number % 2 ? 'FFF0F3F6' : 'FFFFFFFF' } }
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: dataIndex % 2 === 1 ? 'FFF0F3F6' : 'FFFFFFFF' } }
       cell.border = edges
       lines = Math.max(lines, wrappedLineCount(reportCellText(value), sheet.getColumn(i).width!, measure))
     })
     row.height = Math.min(409, 18 * lines + 6)
   }
-  sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: sheet.rowCount, column: table.columns.length } }
+  sheet.autoFilter = { from: { row: headerRowNumber, column: 1 }, to: { row: sheet.rowCount, column: table.columns.length } }
 }
 
 export async function buildReportWorkbook(data: ReportTable, summary: ReportTable): Promise<Blob> {
