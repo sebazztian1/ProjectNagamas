@@ -63,6 +63,25 @@
 
     <!-- Products Table -->
     <div class="table-card">
+      <div v-if="totalFilteredProducts > 0" class="table-toolbar">
+        <span class="page-info">
+          Menampilkan <strong>{{ paginationStart }}–{{ paginationEnd }}</strong> dari <strong>{{ totalFilteredProducts }}</strong> produk
+        </span>
+        <div class="page-size-control">
+          <label for="admin-product-page-size">Tampilkan</label>
+          <select
+            id="admin-product-page-size"
+            v-model.number="pageSize"
+            class="page-size-select"
+            aria-label="Jumlah produk per halaman"
+          >
+            <option v-for="opt in pageSizeOptions" :key="opt" :value="opt">{{ opt }}</option>
+          </select>
+          <span>per halaman</span>
+        </div>
+      </div>
+
+      <div class="table-scroll-wrap">
       <table class="admin-table">
         <thead>
           <tr>
@@ -74,8 +93,8 @@
             <th>Aksi</th>
           </tr>
         </thead>
-        <tbody v-if="filteredProducts.length > 0">
-          <tr v-for="p in filteredProducts" :key="p.id">
+        <tbody v-if="paginatedProducts.length > 0">
+          <tr v-for="p in paginatedProducts" :key="p.id">
             <td class="col-product">
               <div class="prod-thumb">
                 <img :src="p.imageUrl || 'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?auto=format&fit=crop&w=800&q=80'" :alt="p.name" />
@@ -148,6 +167,44 @@
           </tr>
         </tbody>
       </table>
+      </div>
+
+      <div v-if="totalFilteredProducts > 0" class="pagination-footer">
+        <span class="page-info">
+          Halaman <strong>{{ currentPage }}</strong> dari <strong>{{ totalPages }}</strong>
+        </span>
+        <nav class="page-nav-btns" aria-label="Navigasi halaman produk">
+          <button
+            type="button"
+            class="btn-page"
+            :disabled="currentPage <= 1"
+            @click="goToPage(currentPage - 1)"
+          >
+            &larr; Sebelumnya
+          </button>
+          <template v-for="(item, idx) in visiblePageNumbers" :key="`${item}-${idx}`">
+            <span v-if="item === 'ellipsis'" class="page-ellipsis" aria-hidden="true">&hellip;</span>
+            <button
+              v-else
+              type="button"
+              class="btn-page btn-page-num"
+              :class="{ active: item === currentPage }"
+              :aria-current="item === currentPage ? 'page' : undefined"
+              @click="goToPage(item)"
+            >
+              {{ item }}
+            </button>
+          </template>
+          <button
+            type="button"
+            class="btn-page"
+            :disabled="currentPage >= totalPages"
+            @click="goToPage(currentPage + 1)"
+          >
+            Berikutnya &rarr;
+          </button>
+        </nav>
+      </div>
     </div>
 
     </LoadingRegion>
@@ -509,7 +566,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useToast } from '../../composables/useToast'
 import { notifyProductStockChanged } from '../../composables/useProductStockSync'
 import type { CsvPreviewMetric } from '../../components/AdminCsvExportModal.vue'
@@ -881,6 +938,91 @@ const filteredProducts = computed(() => {
   }
   return list
 })
+
+const PAGE_SIZE_STORAGE_KEY = 'admin_products_page_size'
+const pageSizeOptions = [10, 20, 50, 100] as const
+const pageSize = ref<number>(10)
+const currentPage = ref<number>(1)
+
+onMounted(() => {
+  try {
+    const saved = Number(window.localStorage.getItem(PAGE_SIZE_STORAGE_KEY))
+    if ((pageSizeOptions as readonly number[]).includes(saved)) {
+      pageSize.value = saved
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+})
+
+const totalFilteredProducts = computed(() => filteredProducts.value.length)
+const totalPages = computed(() => Math.max(1, Math.ceil(totalFilteredProducts.value / pageSize.value)))
+
+const paginatedProducts = computed(() => {
+  const start = (currentPage.value - 1) * pageSize.value
+  return filteredProducts.value.slice(start, start + pageSize.value)
+})
+
+const paginationStart = computed(() =>
+  totalFilteredProducts.value === 0 ? 0 : (currentPage.value - 1) * pageSize.value + 1
+)
+
+const paginationEnd = computed(() =>
+  Math.min(currentPage.value * pageSize.value, totalFilteredProducts.value)
+)
+
+const visiblePageNumbers = computed<(number | 'ellipsis')[]>(() => {
+  const total = totalPages.value
+  const current = currentPage.value
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1)
+  }
+  const pages: (number | 'ellipsis')[] = [1]
+  let start = Math.max(2, current - 1)
+  let end = Math.min(total - 1, current + 1)
+  if (current <= 3) {
+    start = 2
+    end = 4
+  } else if (current >= total - 2) {
+    start = total - 3
+    end = total - 1
+  }
+  if (start > 2) pages.push('ellipsis')
+  for (let i = start; i <= end; i++) pages.push(i)
+  if (end < total - 1) pages.push('ellipsis')
+  pages.push(total)
+  return pages
+})
+
+watch([typeFilter, categoryFilter, searchQuery], () => {
+  currentPage.value = 1
+})
+
+watch(pageSize, (val) => {
+  currentPage.value = 1
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(PAGE_SIZE_STORAGE_KEY, String(val))
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+})
+
+watch(totalPages, (nextTotal) => {
+  if (currentPage.value > nextTotal) {
+    currentPage.value = nextTotal
+  }
+})
+
+const goToPage = (page: number) => {
+  const clamped = Math.min(Math.max(1, page), totalPages.value)
+  if (clamped === currentPage.value) return
+  currentPage.value = clamped
+  if (typeof window !== 'undefined') {
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+}
 
 const openCreateModal = () => {
   isEditing.value = false
@@ -1425,7 +1567,121 @@ const prepareFiles = () => {
   background: #ffffff;
   border: 1px solid var(--color-secondary, #EFE1C6);
   border-radius: 12px;
+  overflow: hidden;
+}
+
+.table-scroll-wrap {
+  width: 100%;
   overflow-x: auto;
+}
+
+.table-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-secondary, #EFE1C6);
+  background: #ffffff;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.page-size-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--color-text-muted, #7A6A55);
+}
+
+.page-size-select {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-secondary, #EFE1C6);
+  background: #ffffff;
+  color: var(--color-text, #2B2116);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.page-size-select:focus {
+  border-color: var(--color-primary, #8C6D3F);
+  box-shadow: 0 0 0 3px rgba(216, 185, 120, 0.25);
+}
+
+.pagination-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  border-top: 1px solid var(--color-secondary, #EFE1C6);
+  background: #ffffff;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.page-info {
+  font-size: 0.8rem;
+  color: var(--color-text-muted, #7A6A55);
+}
+
+.page-info strong {
+  color: var(--color-text, #2B2116);
+  font-weight: 700;
+}
+
+.page-nav-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.btn-page {
+  background: #ffffff;
+  border: 1px solid var(--color-secondary, #EFE1C6);
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--color-text, #2B2116);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.btn-page-num {
+  min-width: 34px;
+  padding: 6px 8px;
+  text-align: center;
+}
+
+.btn-page:hover:not(:disabled):not(.active) {
+  background: var(--color-canvas, #FFFBF2);
+  border-color: var(--color-primary, #8C6D3F);
+  color: var(--color-primary, #8C6D3F);
+}
+
+.btn-page.active {
+  background: var(--color-primary, #8C6D3F);
+  border-color: var(--color-primary, #8C6D3F);
+  color: #ffffff;
+}
+
+.btn-page:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.page-ellipsis {
+  padding: 0 4px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--color-text-muted, #7A6A55);
+  user-select: none;
 }
 
 .admin-table {
@@ -2480,6 +2736,17 @@ const prepareFiles = () => {
   .search-input-box,
   .search-input-box input {
     width: 100%;
+  }
+  .table-toolbar,
+  .pagination-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .page-size-control {
+    justify-content: space-between;
+  }
+  .page-nav-btns {
+    justify-content: center;
   }
 }
 </style>
